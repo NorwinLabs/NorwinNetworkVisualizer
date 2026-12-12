@@ -1,0 +1,434 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>NetMap</title>
+<style>
+  :root {
+    --bg: #0d1117; --panel: #151b23; --panel2: #1b222c; --line: #2a3340;
+    --text: #e6edf3; --dim: #8b98a8; --accent: #4cc2ff; --good: #3fb950; --warn: #d29922; --bad: #f85149;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text);
+    font: 13px/1.45 "Segoe UI", system-ui, sans-serif; overflow: hidden; }
+  button, input, select { font: inherit; color: var(--text); background: var(--panel2);
+    border: 1px solid var(--line); border-radius: 6px; padding: 6px 10px; }
+  button { cursor: pointer; }
+  button:hover { border-color: var(--accent); }
+  button.primary { background: #1f6feb; border-color: #1f6feb; font-weight: 600; }
+  button.primary:hover { background: #388bfd; }
+  button:disabled { opacity: .5; cursor: default; }
+  header { height: 52px; display: flex; align-items: center; gap: 8px; padding: 0 14px;
+    border-bottom: 1px solid var(--line); background: var(--panel); }
+  header h1 { font-size: 16px; margin: 0 10px 0 0; letter-spacing: .5px; }
+  header h1 span { color: var(--accent); }
+  #target { width: 210px; }
+  .spacer { flex: 1; }
+  .badge { font-size: 11px; padding: 2px 8px; border-radius: 10px; border: 1px solid var(--line); color: var(--dim); white-space: nowrap; }
+  .badge.ok { color: var(--good); border-color: #23592f; }
+  .badge.warn { color: var(--warn); border-color: #5c4813; }
+  main { position: absolute; top: 52px; bottom: 0; left: 0; right: 0; display: flex; }
+  #stage { flex: 1; position: relative; }
+  svg#map { width: 100%; height: 100%; display: block; cursor: grab; }
+  svg#map.panning { cursor: grabbing; }
+  aside { width: 360px; border-left: 1px solid var(--line); background: var(--panel); display: flex; flex-direction: column; }
+  .section { padding: 12px 14px; border-bottom: 1px solid var(--line); }
+  .stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+  .stat { background: var(--panel2); border-radius: 8px; padding: 8px 10px; }
+  .stat b { display: block; font-size: 20px; }
+  .stat small { color: var(--dim); }
+  .legend { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
+  .chip { display: inline-flex; align-items: center; gap: 5px; padding: 3px 8px; border-radius: 12px;
+    background: var(--panel2); border: 1px solid var(--line); cursor: pointer; user-select: none; font-size: 12px; }
+  .chip.off { opacity: .35; }
+  .dot { width: 9px; height: 9px; border-radius: 50%; }
+  #search { width: 100%; }
+  #list { flex: 1; overflow: auto; }
+  .row { display: flex; align-items: center; gap: 10px; padding: 7px 14px; cursor: pointer; border-bottom: 1px solid #1d242e; }
+  .row:hover { background: var(--panel2); }
+  .row.sel { background: #1c2a3a; }
+  .row .ico { font-size: 18px; width: 24px; text-align: center; }
+  .row .main { flex: 1; min-width: 0; }
+  .row .name { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .row .sub { color: var(--dim); font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .new { color: #0d1117; background: var(--good); font-size: 10px; font-weight: 700; padding: 1px 5px; border-radius: 4px; }
+  #detail { position: absolute; top: 14px; left: 14px; width: 340px; max-height: calc(100% - 28px); overflow: auto;
+    background: rgba(21,27,35,.96); border: 1px solid var(--line); border-radius: 10px; padding: 14px; display: none;
+    box-shadow: 0 10px 30px rgba(0,0,0,.4); }
+  #detail h2 { margin: 0 0 2px; font-size: 16px; display: flex; gap: 8px; align-items: center; }
+  #detail .close { float: right; background: none; border: none; color: var(--dim); font-size: 18px; padding: 0 4px; }
+  dl { display: grid; grid-template-columns: 90px 1fr; gap: 4px 10px; margin: 10px 0; }
+  dt { color: var(--dim); } dd { margin: 0; word-break: break-all; }
+  table { width: 100%; border-collapse: collapse; font-size: 12px; }
+  th, td { text-align: left; padding: 4px 6px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  th { color: var(--dim); font-weight: 500; }
+  pre { white-space: pre-wrap; font-size: 11px; color: var(--dim); background: var(--panel2); padding: 8px; border-radius: 6px; }
+  a { color: var(--accent); }
+  #progress { position: absolute; left: 50%; bottom: 18px; transform: translateX(-50%); width: min(640px, 90%);
+    background: rgba(21,27,35,.96); border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; display: none; }
+  #bar { height: 6px; background: var(--panel2); border-radius: 3px; overflow: hidden; margin: 8px 0; }
+  #bar div { height: 100%; width: 0; background: linear-gradient(90deg, #1f6feb, var(--accent)); transition: width .4s; }
+  #log { font: 11px/1.4 Consolas, monospace; color: var(--dim); max-height: 110px; overflow: auto; white-space: pre-wrap; }
+  #empty { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center;
+    color: var(--dim); text-align: center; pointer-events: none; }
+  #empty .big { font-size: 46px; margin-bottom: 8px; }
+  #hint { position: absolute; right: 12px; bottom: 10px; color: var(--dim); font-size: 11px; }
+  .gone { color: var(--bad); }
+  svg text { pointer-events: none; }
+  .node { cursor: pointer; }
+  .node .ring { fill: none; stroke-width: 2; opacity: 0; }
+  .node.isnew .ring { opacity: 1; stroke: var(--good); animation: pulse 1.6s infinite; }
+  @keyframes pulse { 0% { r: 22; opacity: .9 } 100% { r: 34; opacity: 0 } }
+  .node.dim { opacity: .15; }
+  .link { stroke: #2d3a4a; stroke-width: 1.2; }
+  .link.hi { stroke: var(--accent); stroke-width: 2.2; }
+  .ports-tag { fill: var(--dim); font-size: 9px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Net<span>Map</span></h1>
+  <input id="target" placeholder="192.168.1.0/24" title="IP, range or CIDR (space separated for several)">
+  <select id="profile" title="Scan depth">
+    <option value="quick">Quick – who's online</option>
+    <option value="standard" selected>Standard – top 100 ports</option>
+    <option value="deep">Deep – 1000 ports + OS + scripts</option>
+  </select>
+  <button id="scanBtn" class="primary">Scan</button>
+  <button id="cancelBtn" style="display:none">Cancel</button>
+  <div class="spacer"></div>
+  <span id="engine" class="badge">…</span>
+  <span id="adminBadge" class="badge">…</span>
+  <select id="history" title="Previous scans"><option value="">History</option></select>
+  <button id="exportBtn" title="Download scan JSON">Export</button>
+</header>
+<main>
+  <div id="stage">
+    <svg id="map"><g id="viewport"><g id="links"></g><g id="nodes"></g></g></svg>
+    <div id="empty"><div class="big">🛰️</div><div>No scan yet. Press <b>Scan</b> to map your network.</div></div>
+    <div id="detail"></div>
+    <div id="progress">
+      <div style="display:flex;justify-content:space-between"><b id="phase">Scanning…</b><span id="pct">0%</span></div>
+      <div id="bar"><div></div></div>
+      <div id="log"></div>
+    </div>
+    <div id="hint">Scroll to zoom · drag background to pan · drag devices to pin · double-click to unpin · F to fit</div>
+  </div>
+  <aside>
+    <div class="section">
+      <div class="stats">
+        <div class="stat"><b id="sCount">–</b><small>devices</small></div>
+        <div class="stat"><b id="sNew">–</b><small>new</small></div>
+        <div class="stat"><b id="sPorts">–</b><small>open ports</small></div>
+      </div>
+      <div class="legend" id="legend"></div>
+      <div id="meta" style="color:var(--dim);font-size:11px;margin-top:10px"></div>
+    </div>
+    <div class="section"><input id="search" placeholder="Filter by IP, name, vendor, port…"></div>
+    <div id="list"></div>
+  </aside>
+</main>
+
+<script>
+const CAT = {
+  internet: { icon: "🌐", color: "#8b98a8", label: "Internet" },
+  router:   { icon: "📡", color: "#4cc2ff", label: "Router" },
+  self:     { icon: "⭐", color: "#ffd33d", label: "This PC" },
+  network:  { icon: "🔀", color: "#58a6ff", label: "Network gear" },
+  computer: { icon: "💻", color: "#a371f7", label: "Computers" },
+  phone:    { icon: "📱", color: "#3fb950", label: "Phones/tablets" },
+  media:    { icon: "📺", color: "#f778ba", label: "Media/TV" },
+  console:  { icon: "🎮", color: "#ff7b72", label: "Consoles" },
+  printer:  { icon: "🖨️", color: "#d29922", label: "Printers" },
+  camera:   { icon: "📷", color: "#ff9e64", label: "Cameras" },
+  nas:      { icon: "🗄️", color: "#56d4dd", label: "NAS/servers" },
+  iot:      { icon: "💡", color: "#e3b341", label: "Smart home" },
+  unknown:  { icon: "❔", color: "#6e7681", label: "Unknown" },
+};
+const $ = s => document.querySelector(s);
+const svg = $("#map"), vp = $("#viewport"), gLinks = $("#links"), gNodes = $("#nodes");
+const NS = "http://www.w3.org/2000/svg";
+let scan = null, nodes = [], links = [], selected = null, hidden = new Set(), view = { x: 0, y: 0, k: 1 };
+let info = null, polling = null, sim = { alpha: 0 };
+
+// ---------------------------------------------------------------- api
+const api = (p, body) => fetch(p, body ? { method: "POST", headers: { "Content-Type": "application/json" },
+  body: JSON.stringify(body) } : {}).then(r => r.json());
+
+async function init() {
+  info = await api("/api/info");
+  const net = info.networks[0];
+  $("#target").value = localStorage.netmapTarget || (net ? net.cidr : "192.168.1.0/24");
+  $("#engine").textContent = info.nmap ? info.nmap.replace(/^Nmap version /i, "nmap ").split(" (")[0] : "built-in scanner (install nmap for more)";
+  $("#engine").className = "badge " + (info.nmap ? "ok" : "warn");
+  $("#adminBadge").textContent = info.admin ? "admin" : "not admin";
+  $("#adminBadge").className = "badge " + (info.admin ? "ok" : "warn");
+  $("#adminBadge").title = info.admin ? "Full MAC/vendor/OS detection" : "Run as Administrator for OS detection and nmap ARP/MAC info";
+  await loadHistory(true);
+  const st = await api("/api/status");
+  if (st.running) startPolling();
+}
+
+async function loadHistory(openLatest) {
+  const items = await api("/api/history");
+  const sel = $("#history");
+  sel.innerHTML = '<option value="">History (' + items.length + ')</option>' +
+    items.map(i => `<option value="${i.file}">${i.time.replace("T", " ")} · ${i.count} dev · ${i.profile}</option>`).join("");
+  if (openLatest && items.length) show(await api("/api/scan/" + items[0].file));
+}
+
+$("#history").onchange = async e => { if (e.target.value) show(await api("/api/scan/" + e.target.value)); };
+$("#scanBtn").onclick = async () => {
+  const target = $("#target").value.trim();
+  localStorage.netmapTarget = target;
+  const r = await api("/api/scan", { target, profile: $("#profile").value });
+  if (r.error) return alert(r.error);
+  startPolling();
+};
+$("#cancelBtn").onclick = () => api("/api/cancel", {});
+$("#exportBtn").onclick = () => {
+  if (!scan) return;
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(new Blob([JSON.stringify(scan, null, 1)], { type: "application/json" }));
+  a.download = "netmap-" + scan.time.replace(/[:T]/g, "-") + ".json"; a.click();
+};
+
+function startPolling() {
+  $("#progress").style.display = "block"; $("#scanBtn").disabled = true; $("#cancelBtn").style.display = "";
+  clearInterval(polling);
+  polling = setInterval(async () => {
+    const st = await api("/api/status");
+    $("#phase").textContent = st.phase || "Scanning…";
+    $("#pct").textContent = Math.round(st.progress || 0) + "%";
+    $("#bar div").style.width = (st.progress || 0) + "%";
+    const log = $("#log"); log.textContent = (st.log || []).join("\n"); log.scrollTop = 1e9;
+    if (!st.running) {
+      clearInterval(polling);
+      $("#scanBtn").disabled = false; $("#cancelBtn").style.display = "none";
+      setTimeout(() => $("#progress").style.display = "none", st.error ? 6000 : 1200);
+      if (st.result) { show(st.result); loadHistory(false); }
+    }
+  }, 700);
+}
+
+// ---------------------------------------------------------------- graph
+function ipNum(ip) { return ip.split(".").reduce((a, x) => a * 256 + (+x || 0), 0); }
+function label(h) { return h.hostname ? h.hostname.split(".")[0] : h.ip; }
+
+function show(data) {
+  scan = data;
+  $("#empty").style.display = data.hosts.length ? "none" : "flex";
+  const old = new Map(nodes.map(n => [n.id, n]));
+  const hosts = data.hosts.slice();
+  if (data.gateway && !hosts.find(h => h.ip === data.gateway))
+    hosts.push({ ip: data.gateway, category: "router", ports: [], hostname: null, note: "did not answer the scan" });
+  nodes = [{ id: "internet", h: { ip: "Internet", category: "internet", ports: [] }, fx: 0, fy: -(300 + Math.sqrt(data.hosts.length) * 12) }];
+  const router = data.gateway || (hosts.find(h => h.category === "router") || {}).ip;
+  // give every device its own anchor on staggered rings, grouped by category, leaving a gap at the top for the Internet link
+  const order = Object.keys(CAT);
+  const others = hosts.filter(h => h.ip !== router)
+    .sort((a, b) => order.indexOf(a.category) - order.indexOf(b.category) || ipNum(a.ip) - ipNum(b.ip));
+  const anchor = new Map();
+  { const gap = 0.55, span = Math.PI * 2 - gap;
+    let slots = 0, prevCat = null;
+    const slotOf = others.map(h => { if (prevCat && h.category !== prevCat) slots += 1.2; prevCat = h.category; return slots++; });
+    const R = 230 + Math.sqrt(others.length) * 12;
+    const stagger = Math.max(1, Math.ceil(64 / (span * R / Math.max(1, slots))));
+    others.forEach((h, i) => {
+      const a = -Math.PI / 2 + gap / 2 + span * (slotOf[i] + .5) / Math.max(1, slots);
+      const r = R + (i % stagger) * 85;
+      anchor.set(h.ip, [Math.cos(a) * r, Math.sin(a) * r]);
+    }); }
+  hosts.forEach((h, i) => {
+    const prev = old.get(h.ip);
+    const n = { id: h.ip, h };
+    if (h.ip === router) { n.fx = 0; n.fy = 0; }
+    else {
+      [n.ax, n.ay] = anchor.get(h.ip);
+      n.x = prev ? prev.x : n.ax * .2; n.y = prev ? prev.y : n.ay * .2;
+      if (prev && prev.pinned) { n.fx = prev.fx; n.fy = prev.fy; n.pinned = true; }
+    }
+    nodes.push(n);
+  });
+  nodes.forEach(n => { if (n.fx !== undefined) { n.x = n.fx; n.y = n.fy; } n.vx = n.vy = 0; });
+  links = [];
+  if (router) links.push({ s: "internet", t: router });
+  nodes.forEach(n => { if (n.id !== "internet" && n.id !== router) links.push({ s: router || "internet", t: n.id }); });
+  const byId = new Map(nodes.map(n => [n.id, n]));
+  links.forEach(l => { l.a = byId.get(l.s); l.b = byId.get(l.t); });
+  build(); renderSide(); sim.alpha = 1; if (!old.size) setTimeout(fit, 400);
+  if (selected && !byId.has(selected)) select(null); else if (selected) select(selected);
+}
+
+function build() {
+  gLinks.innerHTML = ""; gNodes.innerHTML = "";
+  links.forEach(l => { l.el = document.createElementNS(NS, "line"); l.el.setAttribute("class", "link"); gLinks.appendChild(l.el); });
+  nodes.forEach(n => {
+    const c = CAT[n.h.category] || CAT.unknown;
+    const g = document.createElementNS(NS, "g");
+    g.setAttribute("class", "node" + (n.h.new ? " isnew" : ""));
+    const big = n.h.category === "router" || n.h.category === "internet";
+    const r = big ? 26 : 19;
+    g.innerHTML = `<circle class="ring" r="22"></circle>
+      <circle r="${r}" fill="${c.color}22" stroke="${c.color}" stroke-width="${n.h.category === "self" ? 3 : 1.6}"></circle>
+      <text text-anchor="middle" dy="${big ? 8 : 6}" font-size="${big ? 22 : 16}">${c.icon}</text>
+      <text text-anchor="middle" y="${r + 14}" fill="#e6edf3" font-size="11">${esc(n.id === "internet" ? "Internet" : label(n.h))}</text>
+      ${n.h.hostname && n.id !== "internet" ? `<text text-anchor="middle" y="${r + 26}" fill="#8b98a8" font-size="9.5">${esc(n.h.ip)}</text>` : ""}
+      ${n.h.ports && n.h.ports.length ? `<text class="ports-tag" text-anchor="middle" y="${-r - 6}">${n.h.ports.length} port${n.h.ports.length > 1 ? "s" : ""}</text>` : ""}`;
+    g.addEventListener("pointerdown", e => dragStart(e, n));
+    g.addEventListener("dblclick", e => { e.stopPropagation(); if (n.id !== "internet") { n.pinned = false; delete n.fx; delete n.fy; sim.alpha = .5; } });
+    n.el = g; gNodes.appendChild(g);
+  });
+  applyFilter();
+}
+
+function tick() {
+  if (sim.alpha > 0.005) {
+    const a = sim.alpha, N = nodes.length;
+    for (let i = 0; i < N; i++) for (let j = i + 1; j < N; j++) {
+      const p = nodes[i], q = nodes[j];
+      let dx = q.x - p.x, dy = q.y - p.y, d2 = dx * dx + dy * dy || 1;
+      if (d2 > 14400) continue;
+      const f = 900 / d2 * a, d = Math.sqrt(d2);
+      dx /= d; dy /= d; p.vx -= dx * f; p.vy -= dy * f; q.vx += dx * f; q.vy += dy * f;
+    }
+    links.forEach(l => {
+      const dx = l.b.x - l.a.x, dy = l.b.y - l.a.y, d = Math.hypot(dx, dy) || 1;
+      const want = l.s === "internet" ? 330 : 260, f = (d - want) / d * 0.002 * a;
+      l.b.vx -= dx * f; l.b.vy -= dy * f; l.a.vx += dx * f; l.a.vy += dy * f;
+    });
+    nodes.forEach(n => {
+      if (n.ax !== undefined) { n.vx += (n.ax - n.x) * 0.06 * a; n.vy += (n.ay - n.y) * 0.06 * a; }
+      if (n.fx !== undefined) { n.x = n.fx; n.y = n.fy; n.vx = n.vy = 0; return; }
+      n.vx *= 0.6; n.vy *= 0.6; n.x += n.vx; n.y += n.vy;
+    });
+    sim.alpha *= 0.985;
+  }
+  links.forEach(l => { l.el.setAttribute("x1", l.a.x); l.el.setAttribute("y1", l.a.y); l.el.setAttribute("x2", l.b.x); l.el.setAttribute("y2", l.b.y); });
+  nodes.forEach(n => n.el.setAttribute("transform", `translate(${n.x},${n.y})`));
+  requestAnimationFrame(tick);
+}
+requestAnimationFrame(tick);
+
+// ---------------------------------------------------------------- interaction
+function setView() { vp.setAttribute("transform", `translate(${view.x},${view.y}) scale(${view.k})`); }
+function toWorld(e) { const r = svg.getBoundingClientRect(); return { x: (e.clientX - r.left - view.x) / view.k, y: (e.clientY - r.top - view.y) / view.k }; }
+function fit() {
+  const vis = nodes.filter(n => !n.el.classList.contains("dim"));
+  if (!vis.length) return;
+  const xs = vis.map(n => n.x), ys = vis.map(n => n.y), r = svg.getBoundingClientRect();
+  const minX = Math.min(...xs) - 70, maxX = Math.max(...xs) + 70, minY = Math.min(...ys) - 60, maxY = Math.max(...ys) + 70;
+  view.k = Math.min(r.width / (maxX - minX), r.height / (maxY - minY), 1.6);
+  view.x = r.width / 2 - (minX + maxX) / 2 * view.k; view.y = r.height / 2 - (minY + maxY) / 2 * view.k; setView();
+}
+window.addEventListener("resize", fit);
+window.addEventListener("keydown", e => { if (e.key === "f" && document.activeElement.tagName !== "INPUT") fit(); if (e.key === "Escape") select(null); });
+svg.addEventListener("wheel", e => {
+  e.preventDefault();
+  const r = svg.getBoundingClientRect(), mx = e.clientX - r.left, my = e.clientY - r.top;
+  const k = Math.max(0.2, Math.min(4, view.k * Math.exp(-e.deltaY * 0.0015)));
+  view.x = mx - (mx - view.x) * k / view.k; view.y = my - (my - view.y) * k / view.k; view.k = k; setView();
+}, { passive: false });
+let drag = null;
+svg.addEventListener("pointerdown", e => {
+  if (drag) return;
+  drag = { pan: true, sx: e.clientX, sy: e.clientY, vx: view.x, vy: view.y, moved: false };
+  svg.classList.add("panning");
+});
+function dragStart(e, n) { e.stopPropagation(); drag = { node: n, moved: false, sx: e.clientX, sy: e.clientY }; }
+window.addEventListener("pointermove", e => {
+  if (!drag) return;
+  if (Math.abs(e.clientX - drag.sx) + Math.abs(e.clientY - drag.sy) > 3) drag.moved = true;
+  if (drag.pan) { view.x = drag.vx + e.clientX - drag.sx; view.y = drag.vy + e.clientY - drag.sy; setView(); }
+  else if (drag.node && drag.moved && drag.node.id !== "internet") {
+    const p = toWorld(e); drag.node.fx = drag.node.x = p.x; drag.node.fy = drag.node.y = p.y; drag.node.pinned = true; sim.alpha = Math.max(sim.alpha, .3);
+  }
+});
+window.addEventListener("pointerup", () => {
+  if (drag && !drag.moved) select(drag.node ? drag.node.id : null);
+  drag = null; svg.classList.remove("panning");
+});
+
+// ---------------------------------------------------------------- side panel
+function esc(s) { return String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c])); }
+function matches(h, q) {
+  if (!q) return true;
+  q = q.toLowerCase();
+  return [h.ip, h.hostname, h.vendor, h.mac, h.os, (CAT[h.category] || {}).label, ...(h.ports || []).flatMap(p => [p.port, p.service, p.product])]
+    .some(v => v != null && String(v).toLowerCase().includes(q));
+}
+function applyFilter() {
+  const q = $("#search").value.trim();
+  nodes.forEach(n => {
+    const on = n.id === "internet" || (!hidden.has(n.h.category) && matches(n.h, q));
+    n.el && n.el.classList.toggle("dim", !on);
+  });
+  document.querySelectorAll(".row").forEach(r => {
+    const h = scan.hosts.find(x => x.ip === r.dataset.ip);
+    r.style.display = h && !hidden.has(h.category) && matches(h, q) ? "" : "none";
+  });
+}
+$("#search").oninput = applyFilter;
+
+function renderSide() {
+  const hs = scan.hosts;
+  $("#sCount").textContent = hs.length;
+  $("#sNew").textContent = hs.filter(h => h.new).length;
+  $("#sPorts").textContent = hs.reduce((a, h) => a + h.ports.length, 0);
+  const counts = {}; hs.forEach(h => counts[h.category] = (counts[h.category] || 0) + 1);
+  $("#legend").innerHTML = Object.keys(CAT).filter(c => counts[c]).map(c =>
+    `<span class="chip ${hidden.has(c) ? "off" : ""}" data-c="${c}"><span class="dot" style="background:${CAT[c].color}"></span>${CAT[c].label} ${counts[c]}</span>`).join("");
+  document.querySelectorAll(".chip").forEach(ch => ch.onclick = () => {
+    const c = ch.dataset.c; hidden.has(c) ? hidden.delete(c) : hidden.add(c); ch.classList.toggle("off"); applyFilter();
+  });
+  $("#meta").innerHTML = `${esc(scan.target)} · ${esc(scan.profile)} · ${esc(scan.engine)} · ${esc(scan.time.replace("T", " "))} · ${scan.duration}s` +
+    (scan.gone && scan.gone.length ? `<br><span class="gone">Gone since last scan: ${scan.gone.map(g => esc(g.hostname || g.ip)).join(", ")}</span>` : "");
+  $("#list").innerHTML = hs.map(h => {
+    const c = CAT[h.category] || CAT.unknown;
+    return `<div class="row" data-ip="${esc(h.ip)}"><div class="ico">${c.icon}</div><div class="main">
+      <div class="name">${esc(label(h))} ${h.new ? '<span class="new">NEW</span>' : ""}</div>
+      <div class="sub">${esc(h.ip)}${h.vendor ? " · " + esc(h.vendor) : ""}${h.ports.length ? " · " + h.ports.map(p => p.port).join(",") : ""}</div></div></div>`;
+  }).join("");
+  document.querySelectorAll(".row").forEach(r => r.onclick = () => { select(r.dataset.ip); centerOn(r.dataset.ip); });
+  applyFilter();
+}
+
+function centerOn(id) {
+  const n = nodes.find(n => n.id === id); if (!n) return;
+  const r = svg.getBoundingClientRect(); view.x = r.width / 2 - n.x * view.k; view.y = r.height / 2 - n.y * view.k; setView();
+}
+
+function select(id) {
+  selected = id;
+  document.querySelectorAll(".row").forEach(r => r.classList.toggle("sel", r.dataset.ip === id));
+  links.forEach(l => l.el.classList.toggle("hi", !!id && (l.s === id || l.t === id)));
+  const d = $("#detail");
+  const n = nodes.find(n => n.id === id);
+  if (!n || id === "internet") { d.style.display = "none"; return; }
+  const h = n.h, c = CAT[h.category] || CAT.unknown;
+  const web = (h.ports || []).filter(p => [80, 443, 8080, 8443, 5000, 5001, 32400].includes(p.port))
+    .map(p => `<a href="${[443, 8443, 5001].includes(p.port) ? "https" : "http"}://${h.ip}:${p.port}/" target="_blank" rel="noopener">${p.port}</a>`).join(" · ");
+  d.innerHTML = `<button class="close" onclick="select(null)">×</button>
+    <h2>${c.icon} ${esc(label(h))} ${h.new ? '<span class="new">NEW</span>' : ""}</h2>
+    <div style="color:${c.color}">${c.label}${h.category !== "self" && h.category !== "router" ? " (guessed)" : ""}</div>
+    <dl>
+      <dt>IP</dt><dd>${esc(h.ip)}</dd>
+      ${h.hostname ? `<dt>Hostname</dt><dd>${esc(h.hostname)}</dd>` : ""}
+      <dt>MAC</dt><dd>${esc(h.mac || "unknown")}</dd>
+      <dt>Vendor</dt><dd>${esc(h.vendor || "unknown")}</dd>
+      ${h.os ? `<dt>OS</dt><dd>${esc(h.os)}</dd>` : ""}
+      ${web ? `<dt>Open in browser</dt><dd>${web}</dd>` : ""}
+      ${h.note ? `<dt>Note</dt><dd>${esc(h.note)}</dd>` : ""}
+    </dl>
+    ${h.ports && h.ports.length ? `<table><tr><th>Port</th><th>Service</th><th>Details</th></tr>${h.ports.map(p =>
+      `<tr><td>${p.port}/${esc(p.proto)}</td><td>${esc(p.service)}</td><td>${esc(p.product)}</td></tr>`).join("")}</table>`
+      : `<div style="color:var(--dim)">${scan.profile === "quick" ? "Quick scan doesn't check ports. Run Standard or Deep." : "No open ports found."}</div>`}
+    ${h.scripts && Object.keys(h.scripts).length ? Object.entries(h.scripts).map(([k, v]) => `<div style="margin-top:8px"><b>${esc(k)}</b><pre>${esc(v)}</pre></div>`).join("") : ""}`;
+  d.style.display = "block";
+}
+
+init();
+</script>
+</body>
+</html>

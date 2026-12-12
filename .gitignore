@@ -1,0 +1,3 @@
+__pycache__/
+# scan results contain your network's device list - keep them out of git
+scans/
