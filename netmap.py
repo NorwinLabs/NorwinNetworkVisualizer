@@ -203,30 +203,84 @@ def local_mac_for(ip: str) -> str | None:
     return None
 
 
-_NMAP_OUI: dict[str, str] | None = None
+DATA_DIR = APP_DIR / "data"
+VENDOR_DB = DATA_DIR / "nmap-mac-prefixes"
+VENDOR_DB_URL = "https://raw.githubusercontent.com/nmap/nmap/master/nmap-mac-prefixes"
+_OUI_DB: dict[str, str] | None = None
+_OUI_LOCK = threading.Lock()
+
+
+def parse_prefix_file(text: str) -> dict[str, str]:
+    """Parse nmap-mac-prefixes: '<hex prefix> <vendor>' per line (6, 7 or 9 hex digits)."""
+    db = {}
+    for line in text.splitlines():
+        m = re.match(r"^([0-9A-Fa-f]{6,9})\s+(.+?)\s*$", line)
+        if m:
+            db[m.group(1).upper()] = m.group(2)
+    return db
 
 
 def nmap_oui() -> dict[str, str]:
-    """Load nmap's full MAC-prefix vendor database if nmap is installed."""
-    global _NMAP_OUI
-    if _NMAP_OUI is None:
-        _NMAP_OUI = {}
-        nmap = find_nmap()
-        if nmap:
-            f = Path(nmap).parent / "nmap-mac-prefixes"
-            try:
-                for line in f.read_text(errors="replace").splitlines():
-                    if len(line) > 7 and not line.startswith("#"):
-                        _NMAP_OUI[line[:6].upper()] = line[7:].strip()
-            except OSError:
-                pass
-    return _NMAP_OUI
+    """Vendor DB: nmap's bundled copy, overridden by the newer one downloaded into data/."""
+    global _OUI_DB
+    with _OUI_LOCK:
+        if _OUI_DB is None:
+            db: dict[str, str] = {}
+            nmap = find_nmap()
+            sources = ([Path(nmap).parent / "nmap-mac-prefixes"] if nmap else []) + [VENDOR_DB]
+            for f in sources:
+                try:
+                    db.update(parse_prefix_file(f.read_text(errors="replace")))
+                except OSError:
+                    pass
+            _OUI_DB = db
+        return _OUI_DB
+
+
+def vendor_db_info() -> dict:
+    if VENDOR_DB.exists():
+        return {"source": "downloaded", "entries": len(nmap_oui()),
+                "updated": dt.datetime.fromtimestamp(VENDOR_DB.stat().st_mtime).isoformat(timespec="minutes")}
+    return {"source": "nmap" if find_nmap() else "built-in", "entries": len(nmap_oui()) or len(OUI),
+            "updated": None}
+
+
+def update_vendor_db() -> dict:
+    """Download the current nmap-mac-prefixes file (plain text; parsed, never executed)."""
+    import urllib.request
+    global _OUI_DB
+    req = urllib.request.Request(VENDOR_DB_URL, headers={"User-Agent": "NetMap"})
+    with urllib.request.urlopen(req, timeout=30) as r:
+        raw = r.read(8_000_000)
+    text = raw.decode("utf-8", errors="replace")
+    db = parse_prefix_file(text)
+    if len(db) < 20000:
+        raise RuntimeError(f"Downloaded file looks wrong ({len(db)} entries); kept the old one.")
+    DATA_DIR.mkdir(exist_ok=True)
+    tmp = VENDOR_DB.with_suffix(".tmp")
+    tmp.write_text(text, encoding="utf-8")
+    tmp.replace(VENDOR_DB)
+    with _OUI_LOCK:
+        _OUI_DB = None
+    return vendor_db_info()
+
+
+def enrich(scan: dict) -> dict:
+    """Re-apply vendor lookup + categories (so older scans benefit from a newer vendor DB)."""
+    for h in scan.get("hosts", []):
+        if h.get("mac") and (not h.get("vendor") or h.get("vendor") == "Randomized MAC"):
+            h["vendor"] = mac_vendor(h["mac"]) or h.get("vendor")
+        h["category"] = guess_category(h, scan.get("gateway"), scan.get("self_ip"))
+    return scan
 
 
 def mac_vendor(mac: str | None) -> str | None:
     if not mac:
         return None
-    v = OUI.get(mac[:8].upper()) or nmap_oui().get(mac.replace(":", "")[:6].upper())
+    v = OUI.get(mac[:8].upper())
+    if not v:
+        db, hexmac = nmap_oui(), mac.replace(":", "").replace("-", "").upper()
+        v = db.get(hexmac[:9]) or db.get(hexmac[:7]) or db.get(hexmac[:6])
     if v:
         return v
     try:
@@ -266,20 +320,22 @@ def guess_category(d: dict, gateway: str | None, self_ip: str | None) -> str:
         return "camera"
     if has("synology", "qnap", "nas", "truenas", "unraid") or ports & {5000, 5001} and 22 in ports:
         return "nas"
-    if has("playstation", "xbox", "nintendo"):
+    if has("playstation", "xbox", "nintendo", "sony interactive"):
         return "console"
     if ports & {8008, 8009, 7000, 32400} or has("roku", "sonos", "chromecast", "appletv",
                                                  "apple tv", "firetv", "shield", "lg electronics", "vizio"):
         return "media"
+    if "google" in vendor and not ports:  # Nest thermostats/protects/cams have no Cast ports
+        return "iot"
     if has("iphone", "ipad", "android", "galaxy", "pixel", "phone", "randomized mac") or 62078 in ports:
         return "phone"
-    if has("espressif", "tuya", "shelly", "hue", "nest", "amazon", "echo", "tasmota",
+    if has("espressif", "tuya", "shelly", "ge lighting", "hue", "nest", "amazon", "echo", "tasmota",
            "sonoff", "ecobee", "smartthings", "raspberry", "light", "bulb", "plug",
            "wlan0", "wemo", "kasa", "lifx", "wiz", "govee", "myq", "thermostat", "doorbell"):
         return "iot"
     if ports & {445, 3389, 135, 5357}:  # Windows/SMB services -> a PC, whatever the NIC vendor
         return "computer"
-    if has("asus", "netgear", "ubiquiti", "tp-link", "eero", "orbi", "access point", "mesh",
+    if has("asus", "netgear", "ubiquiti", "tp-link", "eero", "orbi", "linksys", "access point", "mesh",
            "router", "switch", "unifi"):
         return "network"
     if ports & {445, 139, 3389, 22, 548} or has("windows", "desktop", "laptop", "-pc", "lenovo", "dell", "thinkpad", "macbook", "imac",
@@ -597,7 +653,7 @@ class Handler(BaseHTTPRequestHandler):
             nmap = find_nmap()
             ver = run([nmap, "--version"]).splitlines()[0] if nmap else None
             self.send_json({"nmap": ver, "admin": is_admin(), "networks": detect_networks(),
-                            "hostname": socket.gethostname()})
+                            "hostname": socket.gethostname(), "vendor_db": vendor_db_info()})
         elif path == "/api/status":
             s: Scan | None = STATE["scan"]
             if not s:
@@ -612,7 +668,7 @@ class Handler(BaseHTTPRequestHandler):
             f = SCAN_DIR / name
             if not name.endswith(".json") or not f.exists():
                 return self.send_json({"error": "not found"}, 404)
-            self.send_json(json.loads(f.read_text()))
+            self.send_json(enrich(json.loads(f.read_text())))
         else:
             self.send_json({"error": "not found"}, 404)
 
@@ -639,6 +695,11 @@ class Handler(BaseHTTPRequestHandler):
                 STATE["scan"] = s
                 threading.Thread(target=s.run, daemon=True).start()
             self.send_json({"id": s.id})
+        elif self.path == "/api/update-vendors":
+            try:
+                self.send_json(update_vendor_db())
+            except Exception as e:  # noqa: BLE001
+                self.send_json({"error": f"Update failed: {e}"}, 502)
         elif self.path == "/api/cancel":
             s = STATE["scan"]
             if s and not s.done:

@@ -24,6 +24,7 @@
   header h1 { font-size: 16px; margin: 0 10px 0 0; letter-spacing: .5px; }
   header h1 span { color: var(--accent); }
   #target { width: 210px; }
+  #history { max-width: 200px; }
   .spacer { flex: 1; }
   .badge { font-size: 11px; padding: 2px 8px; border-radius: 10px; border: 1px solid var(--line); color: var(--dim); white-space: nowrap; }
   .badge.ok { color: var(--good); border-color: #23592f; }
@@ -84,6 +85,13 @@
   .link { stroke: #2d3a4a; stroke-width: 1.2; }
   .link.hi { stroke: var(--accent); stroke-width: 2.2; }
   .ports-tag { fill: var(--dim); font-size: 9px; }
+  @media (max-width: 860px) {
+    header { overflow-x: auto; }
+    main { flex-direction: column; }
+    #stage { flex: 1 1 58%; min-height: 0; }
+    aside { width: 100%; flex: 0 0 42%; min-height: 0; border-left: none; border-top: 1px solid var(--line); }
+    #hint { display: none; }
+  }
 </style>
 </head>
 <body>
@@ -101,6 +109,7 @@
   <span id="engine" class="badge">…</span>
   <span id="adminBadge" class="badge">…</span>
   <select id="history" title="Previous scans"><option value="">History</option></select>
+  <button id="vendorBtn" title="Download the latest MAC vendor list from nmap's GitHub">Update vendors</button>
   <button id="exportBtn" title="Download scan JSON">Export</button>
 </header>
 <main>
@@ -165,6 +174,7 @@ async function init() {
   $("#adminBadge").textContent = info.admin ? "admin" : "not admin";
   $("#adminBadge").className = "badge " + (info.admin ? "ok" : "warn");
   $("#adminBadge").title = info.admin ? "Full MAC/vendor/OS detection" : "Run as Administrator for OS detection and nmap ARP/MAC info";
+  vendorTitle(info.vendor_db);
   await loadHistory(true);
   const st = await api("/api/status");
   if (st.running) startPolling();
@@ -185,6 +195,23 @@ $("#scanBtn").onclick = async () => {
   const r = await api("/api/scan", { target, profile: $("#profile").value });
   if (r.error) return alert(r.error);
   startPolling();
+};
+function vendorTitle(v) {
+  if (!v) return;
+  $("#vendorBtn").title = `Vendor DB: ${v.entries.toLocaleString()} prefixes (${v.source}${v.updated ? ", " + v.updated.replace("T", " ") : ""}). Click to download the latest from nmap's GitHub.`;
+}
+$("#vendorBtn").onclick = async () => {
+  const b = $("#vendorBtn"); b.disabled = true; b.textContent = "Updating…";
+  try {
+    const r = await api("/api/update-vendors", {});
+    if (r.error) { alert(r.error); return; }
+    vendorTitle(r);
+    const items = await api("/api/history");
+    const f = $("#history").value || (items[0] || {}).file;
+    if (f) show(await api("/api/scan/" + f));
+    b.textContent = "✓ " + r.entries.toLocaleString() + " vendors";
+    setTimeout(() => b.textContent = "Update vendors", 4000);
+  } finally { b.disabled = false; if (b.textContent === "Updating…") b.textContent = "Update vendors"; }
 };
 $("#cancelBtn").onclick = () => api("/api/cancel", {});
 $("#exportBtn").onclick = () => {

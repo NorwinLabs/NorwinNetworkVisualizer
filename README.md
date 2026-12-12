@@ -20,6 +20,10 @@ If nmap isn't installed, the built-in scanner is used automatically. Install nma
 
     winget install Insecure.Nmap
 
+### Vendor database
+
+winget ships nmap 7.80, whose MAC-vendor list is from 2019. **Update vendors** in the header downloads the current `nmap-mac-prefixes` from nmap's GitHub into `data/`. It's a plain text file that the app parses, never runs. The app re-applies vendors and device types to saved scans when they're opened.
+
 ## Features
 
 - Auto-detects your subnet and gateway.
