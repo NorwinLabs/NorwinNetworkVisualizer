@@ -33,7 +33,7 @@ import xml.etree.ElementTree as ET
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-VERSION = "1.0.0"
+VERSION = "1.0.1"
 GITHUB_REPO = "NorwinLabs/NorwinNetworkVisualizer"
 
 APP_DIR = Path(__file__).resolve().parent

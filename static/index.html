@@ -209,7 +209,12 @@ async function checkUpdate(force) {
   const badge = $("#versionBadge");
   try {
     const u = await api("/api/update/check" + (force ? "?force=1" : ""));
-    if (u.error) { badge.title = u.error; if (force) alert(u.error); return; }
+    if (u.error) {
+      badge.title = u.error;
+      if (force) alert(u.error);
+      else if ((checkUpdate.retries = (checkUpdate.retries || 0) + 1) <= 3) setTimeout(() => checkUpdate(false), 60000);
+      return;
+    }
     updateInfo = u;
     const b = $("#updateBtn");
     if (u.newer) {
