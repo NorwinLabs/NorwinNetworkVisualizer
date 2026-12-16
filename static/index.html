@@ -25,6 +25,9 @@
   header h1 span { color: var(--accent); }
   #target { width: 210px; }
   #history { max-width: 200px; }
+  #versionBadge { cursor: pointer; }
+  button.update { background: #238636; border-color: #2ea043; font-weight: 600; }
+  button.update:hover { background: #2ea043; }
   .spacer { flex: 1; }
   .badge { font-size: 11px; padding: 2px 8px; border-radius: 10px; border: 1px solid var(--line); color: var(--dim); white-space: nowrap; }
   .badge.ok { color: var(--good); border-color: #23592f; }
@@ -106,6 +109,8 @@
   <button id="scanBtn" class="primary">Scan</button>
   <button id="cancelBtn" style="display:none">Cancel</button>
   <div class="spacer"></div>
+  <button id="updateBtn" class="update" style="display:none"></button>
+  <span id="versionBadge" class="badge" title="Click to check for updates">v…</span>
   <span id="engine" class="badge">…</span>
   <span id="adminBadge" class="badge">…</span>
   <select id="history" title="Previous scans"><option value="">History</option></select>
@@ -175,6 +180,8 @@ async function init() {
   $("#adminBadge").className = "badge " + (info.admin ? "ok" : "warn");
   $("#adminBadge").title = info.admin ? "Full MAC/vendor/OS detection" : "Run as Administrator for OS detection and nmap ARP/MAC info";
   vendorTitle(info.vendor_db);
+  $("#versionBadge").textContent = "v" + info.version;
+  checkUpdate(false);
   await loadHistory(true);
   const st = await api("/api/status");
   if (st.running) startPolling();
@@ -196,6 +203,41 @@ $("#scanBtn").onclick = async () => {
   if (r.error) return alert(r.error);
   startPolling();
 };
+// ---------------------------------------------------------------- self-update
+let updateInfo = null;
+async function checkUpdate(force) {
+  const badge = $("#versionBadge");
+  try {
+    const u = await api("/api/update/check" + (force ? "?force=1" : ""));
+    if (u.error) { badge.title = u.error; if (force) alert(u.error); return; }
+    updateInfo = u;
+    const b = $("#updateBtn");
+    if (u.newer) {
+      b.style.display = ""; b.textContent = "⬆ Update to v" + u.latest;
+      b.title = "Release notes:\n\n" + (u.notes || "(none)");
+      badge.title = `v${u.current} installed · v${u.latest} available`;
+    } else {
+      b.style.display = "none";
+      badge.title = `v${u.current} is the latest release. Click to check again.`;
+      if (force) { badge.textContent = "v" + u.current + " ✓"; setTimeout(() => badge.textContent = "v" + u.current, 3000); }
+    }
+  } catch (e) { badge.title = "Update check failed (offline?)"; }
+}
+$("#versionBadge").onclick = () => checkUpdate(true);
+$("#updateBtn").onclick = async () => {
+  const u = updateInfo; if (!u) return;
+  if (!confirm(`Update NetMap from v${u.current} to v${u.latest}?\n\nYour scans and vendor list are kept. The app restarts and this page reloads.\n\n${(u.notes || "").slice(0, 800)}`)) return;
+  const b = $("#updateBtn"); b.disabled = true; b.textContent = "Updating…";
+  const r = await api("/api/update/apply", {}).catch(e => ({ error: String(e) }));
+  if (r.error) { alert(r.error); b.disabled = false; b.textContent = "⬆ Update to v" + u.latest; return; }
+  b.textContent = "Restarting…";
+  for (let i = 0; i < 60; i++) {
+    await new Promise(res => setTimeout(res, 1000));
+    try { const i2 = await api("/api/info"); if (i2.version === r.to) return location.reload(); } catch (e) {}
+  }
+  alert("Updated files, but the app didn't come back. Start it again with NetMap.bat.");
+};
+
 function vendorTitle(v) {
   if (!v) return;
   $("#vendorBtn").title = `Vendor DB: ${v.entries.toLocaleString()} prefixes (${v.source}${v.updated ? ", " + v.updated.replace("T", " ") : ""}). Click to download the latest from nmap's GitHub.`;

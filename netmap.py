@@ -33,6 +33,9 @@ import xml.etree.ElementTree as ET
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
+VERSION = "1.0.0"
+GITHUB_REPO = "NorwinLabs/NorwinNetworkVisualizer"
+
 APP_DIR = Path(__file__).resolve().parent
 STATIC_DIR = APP_DIR / "static"
 SCAN_DIR = APP_DIR / "scans"
@@ -612,6 +615,98 @@ def latest_scan(target: str) -> dict | None:
     return None
 
 
+# ------------------------------------------------------------------ self-update
+
+# Only these paths are ever written by an update; scans/ and data/ are never touched.
+UPDATE_FILES = {"netmap.py", "README.md", "NetMap.bat", "NetMap (Admin).bat", ".gitignore"}
+UPDATE_DIRS = ("static/",)
+_UPDATE_CACHE: dict = {"at": 0.0, "info": None}
+
+
+def _vtuple(v: str) -> tuple:
+    return tuple(int(x) for x in re.findall(r"\d+", v)[:3]) or (0,)
+
+
+def _github(url: str, limit: int = 1_000_000) -> bytes:
+    import urllib.request
+    req = urllib.request.Request(url, headers={"User-Agent": f"NetMap/{VERSION}",
+                                               "Accept": "application/vnd.github+json"})
+    with urllib.request.urlopen(req, timeout=30) as r:
+        data = r.read(limit + 1)
+    if len(data) > limit:
+        raise RuntimeError("download too large")
+    return data
+
+
+def check_update(force: bool = False) -> dict:
+    """Compare VERSION with the latest GitHub release (cached for 10 minutes)."""
+    if not force and _UPDATE_CACHE["info"] and time.time() - _UPDATE_CACHE["at"] < 600:
+        return _UPDATE_CACHE["info"]
+    rel = json.loads(_github(f"https://api.github.com/repos/{GITHUB_REPO}/releases/latest"))
+    tag = rel.get("tag_name") or ""
+    asset = next((a for a in rel.get("assets", []) if a.get("name", "").endswith(".zip")), None)
+    info = {
+        "current": VERSION,
+        "latest": tag.lstrip("v"),
+        "newer": _vtuple(tag) > _vtuple(VERSION),
+        "notes": (rel.get("body") or "")[:3000],
+        "url": rel.get("html_url"),
+        "published": rel.get("published_at"),
+        "download": asset["browser_download_url"] if asset else rel.get("zipball_url"),
+    }
+    _UPDATE_CACHE.update(at=time.time(), info=info)
+    return info
+
+
+def apply_update() -> dict:
+    """Download the latest release zip and replace the app files (keeps scans/ and data/)."""
+    import io
+    import zipfile
+    info = check_update(force=True)
+    if not info["newer"]:
+        raise RuntimeError(f"Already on the latest version ({VERSION}).")
+    zf = zipfile.ZipFile(io.BytesIO(_github(info["download"], limit=20_000_000)))
+    names = [n for n in zf.namelist() if not n.endswith("/")]
+    tops = {n.split("/", 1)[0] for n in names}
+    strip = (tops.pop() + "/") if len(tops) == 1 and all("/" in n for n in names) else ""
+    files: dict[str, bytes] = {}
+    for n in names:
+        rel = n[len(strip):]
+        parts = rel.split("/")
+        if rel.startswith("/") or ".." in parts or ":" in rel:
+            raise RuntimeError(f"Unsafe path in update: {n}")
+        if rel in UPDATE_FILES or rel.startswith(UPDATE_DIRS):
+            files[rel] = zf.read(n)
+    if "netmap.py" not in files or "static/index.html" not in files:
+        raise RuntimeError("Release zip is missing netmap.py or static/index.html.")
+    compile(files["netmap.py"], "netmap.py", "exec")  # syntax check only, before touching anything
+
+    backup = APP_DIR / ".backup" / VERSION
+    for rel, data in files.items():
+        dest = APP_DIR / rel
+        if dest.exists():
+            (backup / rel).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(dest, backup / rel)
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        tmp = dest.with_name(dest.name + ".new")
+        tmp.write_bytes(data)
+        tmp.replace(dest)
+    return {"ok": True, "from": VERSION, "to": info["latest"], "files": sorted(files)}
+
+
+def restart_soon(delay: float = 0.7):
+    """Start a fresh copy of the (updated) app, then exit this one."""
+    def go():
+        args = [a for a in sys.argv[1:] if a != "--no-browser"] + ["--no-browser"]
+        flags = 0
+        if os.name == "nt":
+            flags = 0x00000010 if sys.stdout and sys.stdout.isatty() else 0x00000008  # NEW_CONSOLE / DETACHED
+        subprocess.Popen([sys.executable, str(APP_DIR / "netmap.py"), *args], cwd=str(APP_DIR),
+                         creationflags=flags, close_fds=True)
+        os._exit(0)
+    threading.Timer(delay, go).start()
+
+
 # ------------------------------------------------------------------ http
 
 STATE: dict = {"scan": None}
@@ -653,7 +748,8 @@ class Handler(BaseHTTPRequestHandler):
             nmap = find_nmap()
             ver = run([nmap, "--version"]).splitlines()[0] if nmap else None
             self.send_json({"nmap": ver, "admin": is_admin(), "networks": detect_networks(),
-                            "hostname": socket.gethostname(), "vendor_db": vendor_db_info()})
+                            "hostname": socket.gethostname(), "vendor_db": vendor_db_info(),
+                            "version": VERSION, "repo": GITHUB_REPO})
         elif path == "/api/status":
             s: Scan | None = STATE["scan"]
             if not s:
@@ -661,6 +757,11 @@ class Handler(BaseHTTPRequestHandler):
             self.send_json({"running": not s.done, "id": s.id, "progress": s.progress,
                             "phase": s.phase, "log": s.log[-40:], "error": s.error,
                             "result": s.result if s.done else None})
+        elif path == "/api/update/check":
+            try:
+                self.send_json(check_update(force="force=1" in self.path))
+            except Exception as e:  # noqa: BLE001
+                self.send_json({"current": VERSION, "error": f"Update check failed: {e}"}, 502)
         elif path == "/api/history":
             self.send_json(list_scans())
         elif path.startswith("/api/scan/"):
@@ -700,6 +801,16 @@ class Handler(BaseHTTPRequestHandler):
                 self.send_json(update_vendor_db())
             except Exception as e:  # noqa: BLE001
                 self.send_json({"error": f"Update failed: {e}"}, 502)
+        elif self.path == "/api/update/apply":
+            s = STATE["scan"]
+            if s and not s.done:
+                return self.send_json({"error": "Wait for the running scan to finish."}, 409)
+            try:
+                result = apply_update()
+            except Exception as e:  # noqa: BLE001
+                return self.send_json({"error": f"Update failed: {e}"}, 502)
+            self.send_json(result)
+            restart_soon()
         elif self.path == "/api/cancel":
             s = STATE["scan"]
             if s and not s.done:
@@ -714,10 +825,17 @@ def main():
     ap.add_argument("--port", type=int, default=8765)
     ap.add_argument("--no-browser", action="store_true")
     args = ap.parse_args()
-    srv = ThreadingHTTPServer(("127.0.0.1", args.port), Handler)
+    for attempt in range(30):  # after a self-update the old process may still hold the port briefly
+        try:
+            srv = ThreadingHTTPServer(("127.0.0.1", args.port), Handler)
+            break
+        except OSError:
+            if attempt == 29:
+                raise
+            time.sleep(0.5)
     url = f"http://127.0.0.1:{args.port}/"
     nmap = find_nmap()
-    print(f"NetMap running at {url}")
+    print(f"NetMap v{VERSION} running at {url}")
     print(f"  nmap: {nmap or 'not found (using built-in scanner)'}   admin: {is_admin()}")
     print("  Ctrl+C to stop")
     if not args.no_browser:

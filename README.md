@@ -24,6 +24,17 @@ If nmap isn't installed, the built-in scanner is used automatically. Install nma
 
 winget ships nmap 7.80, whose MAC-vendor list is from 2019. **Update vendors** in the header downloads the current `nmap-mac-prefixes` from nmap's GitHub into `data/`. It's a plain text file that the app parses, never runs. The app re-applies vendors and device types to saved scans when they're opened.
 
+## Updating
+
+The header shows the installed version. On load, NetMap checks the latest [GitHub release](https://github.com/NorwinLabs/NorwinNetworkVisualizer/releases). If there's a newer one, a green **Update to vX.Y.Z** button appears. Clicking it downloads the release zip, replaces only the app files (`netmap.py`, `static/`, launchers, README), restarts the server and reloads the page. Your `scans/` and `data/` are kept. The replaced files are backed up to `.backup/<old version>/`. Click the version badge to check again.
+
+## Releasing
+
+1. Bump `VERSION` in `netmap.py`, then commit and push to `main`.
+2. Tag and push: `git tag v1.2.0 && git push origin v1.2.0`.
+
+The **Release** workflow checks that the tag matches `VERSION`, builds `NetMap-v1.2.0.zip` and publishes the release. Installed copies then offer the update.
+
 ## Features
 
 - Auto-detects your subnet and gateway.
