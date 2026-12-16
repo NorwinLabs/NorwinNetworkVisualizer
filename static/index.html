@@ -77,6 +77,8 @@
   #empty { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center;
     color: var(--dim); text-align: center; pointer-events: none; }
   #empty .big { font-size: 46px; margin-bottom: 8px; }
+  #empty.scanned { justify-content: flex-end; padding-bottom: 18%; }
+  #empty.scanned .big { display: none; }
   #hint { position: absolute; right: 12px; bottom: 10px; color: var(--dim); font-size: 11px; }
   .gone { color: var(--bad); }
   svg text { pointer-events: none; }
@@ -120,7 +122,7 @@
 <main>
   <div id="stage">
     <svg id="map"><g id="viewport"><g id="links"></g><g id="nodes"></g></g></svg>
-    <div id="empty"><div class="big">🛰️</div><div>No scan yet. Press <b>Scan</b> to map your network.</div></div>
+    <div id="empty"><div class="big">🛰️</div><div id="emptyMsg">No scan yet. Press <b>Scan</b> to map your network.</div></div>
     <div id="detail"></div>
     <div id="progress">
       <div style="display:flex;justify-content:space-between"><b id="phase">Scanning…</b><span id="pct">0%</span></div>
@@ -293,6 +295,8 @@ function label(h) { return h.hostname ? h.hostname.split(".")[0] : h.ip; }
 function show(data) {
   scan = data;
   $("#empty").style.display = data.hosts.length ? "none" : "flex";
+  $("#empty").classList.add("scanned");
+  $("#emptyMsg").innerHTML = `No devices found on <b>${esc(data.target || "this network")}</b>. Check the range, or try a Standard or Deep scan.`;
   const old = new Map(nodes.map(n => [n.id, n]));
   const hosts = data.hosts.slice();
   if (data.gateway && !hosts.find(h => h.ip === data.gateway))
